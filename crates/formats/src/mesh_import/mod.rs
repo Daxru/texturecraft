@@ -309,20 +309,21 @@ pub fn import_mesh_bytes(file_name: &str, bytes: &[u8]) -> Result<ImportedMesh> 
 
 /// Import mesh bytes, optionally rebuilding the UV layout even when the mesh already has UVs.
 pub fn import_mesh_bytes_with_uvs(file_name: &str, bytes: &[u8], rebuild_uvs: bool) -> Result<ImportedMesh> {
-    finish(read(file_name, bytes)?, rebuild_uvs)
+    finish(read(file_name, bytes, MaterialImages::Extract)?, rebuild_uvs)
 }
 
 /// Import mesh bytes with a saved UV layout ([`corner_uvs`] of the mesh as first imported)
 /// instead of the file's UVs or the automatic unwrap, so the layout does not depend on the
 /// unwrapper of the running version.
 pub fn import_mesh_bytes_with_layout(file_name: &str, bytes: &[u8], corner_uvs: &[Vec2]) -> Result<ImportedMesh> {
-    finish_with_layout(read(file_name, bytes)?, MeshUvSource::Saved(corner_uvs))
+    finish_with_layout(read(file_name, bytes, MaterialImages::Extract)?, MeshUvSource::Saved(corner_uvs))
 }
 
 /// Read validated geometry for project open and mesh replacement, which keep the project's cameras
-/// and do not need the import dialog's UV coverage report.
+/// and do not need the import dialog's UV coverage report. The embedded material images are not
+/// copied out of the file: only the mesh is kept, so the bytes would be discarded.
 pub fn import_mesh_geometry(file_name: &str, bytes: &[u8], uv_source: MeshUvSource<'_>) -> Result<Mesh> {
-    let (mesh, _, _) = complete_mesh(read(file_name, bytes)?, uv_source)?;
+    let (mesh, _, _) = complete_mesh(read(file_name, bytes, MaterialImages::Skip)?, uv_source)?;
     Ok(mesh)
 }
 
@@ -361,7 +362,7 @@ pub struct HighPolyMesh {
 /// FBX media, usdz packages, and files [`self_contained_mesh`] folded in) come along for the
 /// color map, textures downscaled to [`BASE_COLOR_SIDE`].
 pub fn import_high_poly_bytes(file_name: &str, bytes: &[u8]) -> Result<HighPolyMesh> {
-    let mut raw = read(file_name, bytes)?;
+    let mut raw = read(file_name, bytes, MaterialImages::Extract)?;
     let colors = std::mem::take(&mut raw.base_colors);
     let (mut mesh, mut warnings, uvs) = geometry(raw)?;
     let n = mesh.positions.len();
@@ -440,9 +441,21 @@ fn decode_base_color(bytes: &[u8], budget: &mut u64) -> Result<(u32, u32, Vec<[u
     Ok((w, h, rgba))
 }
 
-fn read(file_name: &str, bytes: &[u8]) -> Result<RawMesh> {
+/// Whether a read copies the material images a mesh file embeds out of the parsed file. glTF
+/// is the only format whose reader copies them per material slot (the base color and each PBR
+/// map); the other formats move their base color textures out of the parsed file, so there is
+/// nothing extra to skip. Geometry-only reads ([`import_mesh_geometry`]: project open, mesh
+/// replace) pass [`MaterialImages::Skip`]: they keep only the mesh, so the copied bytes would
+/// be discarded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaterialImages {
+    Extract,
+    Skip,
+}
+
+fn read(file_name: &str, bytes: &[u8], images: MaterialImages) -> Result<RawMesh> {
     let mut raw = match extension(file_name).as_str() {
-        "gltf" | "glb" => gltf::read(bytes)?,
+        "gltf" | "glb" => gltf::read(bytes, images)?,
         "fbx" => fbx::read(bytes)?,
         "dae" => dae::read(bytes)?,
         "usd" | "usda" | "usdc" | "usdz" => usd::read(file_name, bytes)?,

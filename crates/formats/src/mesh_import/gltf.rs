@@ -14,9 +14,10 @@ const MAX_DEPTH: usize = 64;
 const MAX_NODE_VISITS: usize = 1_000_000;
 
 /// A glTF or GLB from its bytes alone: buffers and images in other files must already be folded
-/// in as data URIs ([`super::self_contained_mesh`]).
-pub(crate) fn read(bytes: &[u8]) -> Result<RawMesh> {
-    crate::guard(KIND, || read_inner(bytes))
+/// in as data URIs ([`super::self_contained_mesh`]). With [`super::MaterialImages::Skip`] the
+/// embedded material images are not copied out of the parsed scene (geometry-only reads).
+pub(crate) fn read(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {
+    crate::guard(KIND, || read_inner(bytes, images))
 }
 
 fn limits() -> craft_mesh::Limits {
@@ -44,8 +45,15 @@ fn convert_error(e: craft_mesh::Error) -> FormatError {
     }
 }
 
-fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
+/// The parsed scene and how much of it a read extracts.
+struct ReadCtx<'a> {
+    scene: &'a craft_mesh::Scene,
+    images: super::MaterialImages,
+}
+
+fn read_inner(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {
     let scene = craft_mesh::gltf::read(bytes, &limits(), &mut craft_mesh::no_external).map_err(convert_error)?;
+    let ctx = ReadCtx { scene: &scene, images };
     let mut raw = RawMesh { normals: Some(Vec::new()), warnings: scene.warnings.clone(), ..RawMesh::default() };
     let mut attrs = Attrs::default();
     let mut stack: Vec<(usize, Mat4, usize)> = scene.roots.iter().rev().map(|&r| (r, Mat4::IDENTITY, 0)).collect();
@@ -81,7 +89,7 @@ fn read_inner(bytes: &[u8]) -> Result<RawMesh> {
         {
             let part = if !node.name.is_empty() { node.name.as_str() } else { mesh.name.as_str() };
             for p in &mesh.parts {
-                add_part(&mut raw, &mut attrs, &scene, mesh, p, m, part)?;
+                add_part(&mut raw, &mut attrs, &ctx, mesh, p, m, part)?;
             }
         }
         if depth >= MAX_DEPTH {
@@ -114,12 +122,13 @@ struct Attrs {
 fn add_part(
     raw: &mut RawMesh,
     attrs: &mut Attrs,
-    scene: &craft_mesh::Scene,
+    ctx: &ReadCtx<'_>,
     mesh: &craft_mesh::Mesh,
     part: &craft_mesh::Part,
     transform: Mat4,
     part_name: &str,
 ) -> Result<()> {
+    let scene = ctx.scene;
     let tris = part.corners.as_chunks::<3>().0;
     if tris.is_empty() {
         return Ok(());
@@ -135,7 +144,9 @@ fn add_part(
         None => "Default".to_string(),
         Some(i) => scene.materials.get(i).filter(|m| !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| format!("Material_{i}")),
     };
-    if let Some(i) = part.material
+    // Geometry-only reads keep just the mesh, so the embedded images are not copied out.
+    if ctx.images == super::MaterialImages::Extract
+        && let Some(i) = part.material
         && attrs.seen_materials.insert(mat_name.clone())
         && let Some(mat) = scene.materials.get(i)
     {
