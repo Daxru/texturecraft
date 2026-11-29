@@ -918,11 +918,11 @@ fn glb_embedded_pbr_inputs_are_extracted_and_split_per_material() {
     assert!(value(Channel::Metallic).is_none() && value(Channel::Roughness).is_none());
 }
 
-/// A geometry-only read (project open, mesh replace) does not copy the embedded PBR images:
-/// it keeps only the mesh, so the bytes would be discarded. The full import of the same file
-/// still extracts them, and both return the same geometry.
+/// Each read copies only the embedded material images its caller keeps: a geometry-only read
+/// (project open, mesh replace) none, a high-poly read the base color only, the full import
+/// all of them. The geometry-only and full imports return the same mesh.
 #[test]
-fn geometry_only_glb_read_skips_embedded_pbr_images() {
+fn glb_reads_copy_only_the_material_images_they_keep() {
     let glb = pbr_glb();
 
     let raw = read("m.glb", &glb, MaterialImages::Skip).unwrap();
@@ -936,6 +936,11 @@ fn geometry_only_glb_read_skips_embedded_pbr_images() {
     let rust = raw.materials.iter().find(|m| m.material == "Rust").expect("the Rust material");
     assert!(rust.metallic_roughness_image.is_some(), "the PBR map was extracted");
     assert!(raw.base_colors.iter().any(|c| c.material == "Rust" && c.image.is_some()), "the base color image was extracted");
+
+    // The high-poly read keeps the base color image but copies no PBR map
+    let raw = read("m.glb", &glb, MaterialImages::BaseColor).unwrap();
+    assert!(raw.materials.is_empty(), "no PBR entries were extracted for a high-poly read: {}", raw.materials.len());
+    assert!(raw.base_colors.iter().any(|c| c.material == "Rust" && c.image.is_some()), "the base color image is still extracted");
 
     // The geometry-only entry point returns the same mesh as the full import.
     let geometry = import_mesh_geometry("m.glb", &glb, MeshUvSource::FromFile).unwrap();

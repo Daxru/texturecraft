@@ -14,8 +14,8 @@ const MAX_DEPTH: usize = 64;
 const MAX_NODE_VISITS: usize = 1_000_000;
 
 /// A glTF or GLB from its bytes alone: buffers and images in other files must already be folded
-/// in as data URIs ([`super::self_contained_mesh`]). With [`super::MaterialImages::Skip`] the
-/// embedded material images are not copied out of the parsed scene (geometry-only reads).
+/// in as data URIs ([`super::self_contained_mesh`]). `images` says which embedded material
+/// images are copied out of the parsed scene.
 pub(crate) fn read(bytes: &[u8], images: super::MaterialImages) -> Result<RawMesh> {
     crate::guard(KIND, || read_inner(bytes, images))
 }
@@ -144,14 +144,16 @@ fn add_part(
         None => "Default".to_string(),
         Some(i) => scene.materials.get(i).filter(|m| !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| format!("Material_{i}")),
     };
-    // Geometry-only reads keep just the mesh, so the embedded images are not copied out.
-    if ctx.images == super::MaterialImages::Extract
+    // Only the images the caller keeps are copied out of the scene
+    if ctx.images != super::MaterialImages::Skip
         && let Some(i) = part.material
         && attrs.seen_materials.insert(mat_name.clone())
         && let Some(mat) = scene.materials.get(i)
     {
         base_color(raw, scene, mat, &mat_name);
-        pbr(raw, scene, mat, &mat_name);
+        if ctx.images == super::MaterialImages::Extract {
+            pbr(raw, scene, mat, &mat_name);
+        }
     }
 
     let uv_set = mesh.uv_sets.first();

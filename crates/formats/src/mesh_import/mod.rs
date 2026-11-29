@@ -362,7 +362,7 @@ pub struct HighPolyMesh {
 /// FBX media, usdz packages, and files [`self_contained_mesh`] folded in) come along for the
 /// color map, textures downscaled to [`BASE_COLOR_SIDE`].
 pub fn import_high_poly_bytes(file_name: &str, bytes: &[u8]) -> Result<HighPolyMesh> {
-    let mut raw = read(file_name, bytes, MaterialImages::Extract)?;
+    let mut raw = read(file_name, bytes, MaterialImages::BaseColor)?;
     let colors = std::mem::take(&mut raw.base_colors);
     let (mut mesh, mut warnings, uvs) = geometry(raw)?;
     let n = mesh.positions.len();
@@ -441,15 +441,17 @@ fn decode_base_color(bytes: &[u8], budget: &mut u64) -> Result<(u32, u32, Vec<[u
     Ok((w, h, rgba))
 }
 
-/// Whether a read copies the material images a mesh file embeds out of the parsed file. glTF
-/// is the only format whose reader copies them per material slot (the base color and each PBR
-/// map); the other formats move their base color textures out of the parsed file, so there is
-/// nothing extra to skip. Geometry-only reads ([`import_mesh_geometry`]: project open, mesh
-/// replace) pass [`MaterialImages::Skip`]: they keep only the mesh, so the copied bytes would
-/// be discarded.
+/// Which material images a read copies out of the parsed file. glTF is the only format whose
+/// reader copies them per material slot (the base color and each PBR map); the other formats
+/// move their base color textures out of the parsed file, so there is nothing extra to skip.
+/// Each caller asks only for what it keeps, so no copy is made just to be discarded.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaterialImages {
+    /// The base color and the PBR maps (mesh import, which applies them as a fill layer)
     Extract,
+    /// The base color only ([`import_high_poly_bytes`], which bakes the color map)
+    BaseColor,
+    /// None ([`import_mesh_geometry`]: project open and mesh replace keep only the mesh)
     Skip,
 }
 
